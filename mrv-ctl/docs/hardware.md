@@ -107,6 +107,9 @@ mrv-ctl 据此提供"手动强冷 + 高温自动强冷"。
 - `systemctl restart dbus` 会杀掉图形会话；改 D-Bus 配置用 `systemctl kill -s HUP dbus`。
 - 独显 runtime suspend 时调用 `nvidia-smi` 会把它唤醒，mrvd 在独显休眠时不查询。
 - `cpuinfo_max_freq` 在关闭睿频后变为基础频率，最高睿频读 `amd_pstate_max_freq`。
+- KDE Wayland 下 `kde-gtk-config` 的 `window-decorations-gtk-module` 会强制 GTK 窗口使用
+  KDE 标题栏（即使应用调用 `set_decorated(False)`）；mrv-gui 检测到 KDE + Wayland 时改用
+  原生标题栏并关闭透明阴影边距。`Gtk.Stack.set_vhomogeneous(False)` 可让窗口高度跟随当前页。
 
 ## GM6BG0Q（蛟龙 16K）实测记录
 

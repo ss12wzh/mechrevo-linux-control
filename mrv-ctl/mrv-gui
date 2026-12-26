@@ -71,6 +71,8 @@ CSS = """
 
 /* 透明窗口本身不画任何东西, 圆角面板和阴影都在 SHADOW_MARGIN 以内 */
 window.mrv-window, window.mrv-window.background { background-color: transparent; background-image: none; }
+/* KDE Wayland 保留原生标题栏时: 窗口用不透明底色填满, 不再留透明阴影边距 */
+window.mrv-window.native, window.mrv-window.native.background { background-color: rgb(40, 44, 50); background-image: none; }
 
 .shell, .bubble, popover.mrv-menu {
   font-family: "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
@@ -333,6 +335,15 @@ def enable_rgba(win):
     return False
 
 
+def use_native_chrome():
+    """KDE Wayland 下 GTK 由 kde-gtk-config 的 window-decorations 模块加服务端标题栏。
+    此时保留原生装饰, 不画自绘标题栏/透明边距, 避免双重标题栏和白边。"""
+    desktop = (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper()
+    display = Gdk.Display.get_default()
+    backend = display.get_name() if display else ""
+    return "KDE" in desktop and (backend or "").startswith("wayland")
+
+
 class Tween:
     """数值滚动到新值 (对应 token-monitor 总数的计数动画)"""
 
@@ -550,6 +561,7 @@ class MrvApp:
         self._fan_peak = 6000
         self._pending_mux = None
         self._dragging = set()          # 正在拖动的滑条, 刷新时不回写
+        self.native_chrome = use_native_chrome()
 
         css = Gtk.CssProvider()
         css.load_from_data(CSS.encode("utf-8"))
@@ -557,10 +569,14 @@ class MrvApp:
             Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
         self.win = Gtk.Window(title="mrv-ctl")
-        self.win.set_decorated(False)
+        self.win.set_decorated(self.native_chrome)
         self.win.set_resizable(False)
         self.win.set_icon_name("mrv-ctl")
-        rgba = enable_rgba(self.win)
+        if self.native_chrome:
+            add_class(self.win, "mrv-window", "native")
+            rgba = False
+        else:
+            rgba = enable_rgba(self.win)
         margin = SHADOW_MARGIN if rgba else 0
         self.win.connect("delete-event", self.on_delete)
         self.win.connect("destroy", self.on_quit)
@@ -578,6 +594,7 @@ class MrvApp:
         shell.pack_start(self.status_lbl, False, False, 0)
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=160)
+        self.stack.set_vhomogeneous(False)      # 高度跟随当前页, 不取两页最大值
         self.stack.add_named(self._scroll(self._build_overview()), "overview")
         self.stack.add_named(self._scroll(self._build_controls()), "controls")
         shell.pack_start(self.stack, True, True, 0)
@@ -607,6 +624,21 @@ class MrvApp:
         return sw
 
     def _build_titlebar(self):
+        if self.native_chrome:
+            # KDE 已提供标题栏和窗口按钮; 这里只保留在线指示点与档位切换
+            bar = Gtk.Box(spacing=8)
+            bar.set_size_request(-1, 26)
+            self.live_dot = add_class(Gtk.Box(), "live-dot")
+            self.live_dot.set_valign(Gtk.Align.CENTER)
+            center = Gtk.Box(spacing=8)
+            center.set_halign(Gtk.Align.CENTER)
+            center.pack_start(self.live_dot, False, False, 0)
+            self.profile_tabs = Segmented(PROFILES, self.on_profile)
+            self.profile_tabs.set_valign(Gtk.Align.CENTER)
+            center.pack_start(self.profile_tabs, False, False, 0)
+            bar.pack_start(center, True, True, 0)
+            return bar
+
         ev = Gtk.EventBox()
         ev.set_visible_window(False)
         ev.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
@@ -681,7 +713,7 @@ class MrvApp:
         page.pack_start(self.sec_fan, False, False, 0)
 
         self.sec_bat = Section("battery-full-symbolic", "电池", last=True)
-        self.m_bat = {k: Metric(n) for k, n in (("cap", "电量"), ("limit", "充电上限"))}
+        self.m_bat = {k: Metric(n) for k, n in (("cap", "电量"), ("limit", "充电"))}
         self.sec_bat.grid(list(self.m_bat.values()))
         page.pack_start(self.sec_bat, False, False, 0)
         return page
@@ -1159,7 +1191,9 @@ class MrvApp:
         self.sec_bat.meta.set_text(state)
         self.m_bat["cap"].update(f"{cap}%" if cap is not None else "—", (cap or 0) / 100,
                                  "crit" if cap is not None and cap < 20 else "accent")
-        if not f.get("charge", True):
+        if f.get("charge_types"):
+            self.m_bat["limit"].update(CHARGE_TYPE_NAMES.get(st.get("charge_type"), "—"), 0, "accent")
+        elif not f.get("charge", True):
             self.m_bat["limit"].update("不支持", 0, "accent")
         else:
             self.m_bat["limit"].update(f"{limit}%" if limit is not None else "读取失败", (limit or 0) / 100, "accent")
@@ -1175,10 +1209,12 @@ class MrvApp:
         self.guard_desc.set_text(f"≥{g.get('on')}°C 全速, 回落到 {g.get('off')}°C 交还 EC")
         for b in self.fan_tabs.buttons.values():
             b.set_sensitive(bool(f.get("fan_boost")))
+        self.sec_mux.set_visible(bool(f.get("mux")))
         if not f.get("mux"):
             for b in self.mux_tabs.buttons.values():
                 b.set_sensitive(False)
         charge_ok = bool(f.get("charge", True))
+        self.sec_charge.set_visible(charge_ok)
         self.charge_scale.set_sensitive(charge_ok)
         self.sec_charge.meta.set_text("长期插电建议 80%" if charge_ok else "本机不支持百分比限充")
         limit = st.get("charge_limit_pct")
