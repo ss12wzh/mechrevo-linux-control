@@ -76,7 +76,10 @@ def cmd_status(r):
     g = r.get("fan_guard") or {}
     guard = f"开 ≥{g.get('on')}°C / 关 ≤{g.get('off')}°C" if g.get("enabled") else "关闭"
     print(f"风扇模式   : {desc}  (高温自动强冷: {guard})")
-    print(f"限充阈值   : {fmt(r.get('charge_limit_pct'), '', '%', 'EC 读取失败')}")
+    f = r.get("features") or {}
+    limit = (fmt(r.get("charge_limit_pct"), "", "%", "EC 读取失败")
+             if f.get("charge", True) else "本机不支持百分比限充 (固件三档充电策略)")
+    print(f"限充阈值   : {limit}")
     effect = "彩虹" if r.get("kbd_rainbow") else "单色"
     print(f"键盘灯     : {effect} RGB({r.get('kbd_rgb')}) 亮度 {r.get('kbd_brightness')}")
 

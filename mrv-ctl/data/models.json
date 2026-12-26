@@ -6,5 +6,13 @@
     "verified": {"bios": "N.1.16MRO13", "date": "2026-09-25", "data": "docs/perf/4-final.jsonl"},
     "cpu_ppt_w": {"office": 45, "balanced": 87, "boost": 130},
     "notes": "CPU 功耗墙为 openssl 32 进程满载稳态; 狂暴档 45 秒稳态受 97°C 温度墙限制约 123 W"
+  },
+  {
+    "id": "mechrevo-jiaolong16k-gm6bg0q",
+    "name": "机械革命 蛟龙16K (GM6BG0Q, R7 7735HS + RTX 4060)",
+    "match": {"board_prefix": "GM6BG0Q"},
+    "verified": {"bios": "N.1.24A08", "date": "2026-12-27", "data": "docs/probe/probe-GM6BG0Q-N.1.24A08.txt"},
+    "capabilities": {"charge_limit": false, "rainbow": false},
+    "notes": "EC 0x0751 三档 0xA0/0x00/0x10 实测对应 SPL 35/65/80W (0x046A 读回); 强冷 bit6 有效; 键盘灯 kbd_backlight (0-4 档, RGB 0-50); 充电为 0x07A6 三档策略, 不支持百分比限充; 未做 RAPL 满载功耗墙校准, 不写 cpu_ppt_w"
   }
 ]

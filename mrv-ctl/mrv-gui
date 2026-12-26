@@ -727,6 +727,7 @@ class MrvApp:
 
         # 充电上限
         sec = Section("battery-good-charging-symbolic", "充电上限")
+        self.sec_charge = sec
         sec.meta.set_text("长期插电建议 80%")
         self.charge_val = sec.plan
         self.charge_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 20, 100, 5)
@@ -1117,7 +1118,10 @@ class MrvApp:
         self.sec_bat.meta.set_text(state)
         self.m_bat["cap"].update(f"{cap}%" if cap is not None else "—", (cap or 0) / 100,
                                  "crit" if cap is not None and cap < 20 else "accent")
-        self.m_bat["limit"].update(f"{limit}%" if limit is not None else "读取失败", (limit or 0) / 100, "accent")
+        if not f.get("charge", True):
+            self.m_bat["limit"].update("不支持", 0, "accent")
+        else:
+            self.m_bat["limit"].update(f"{limit}%" if limit is not None else "读取失败", (limit or 0) / 100, "accent")
 
     def _apply_controls(self, st):
         f = self.feats
@@ -1133,6 +1137,9 @@ class MrvApp:
         if not f.get("mux"):
             for b in self.mux_tabs.buttons.values():
                 b.set_sensitive(False)
+        charge_ok = bool(f.get("charge", True))
+        self.charge_scale.set_sensitive(charge_ok)
+        self.sec_charge.meta.set_text("长期插电建议 80%" if charge_ok else "本机不支持百分比限充")
         limit = st.get("charge_limit_pct")
         if limit is not None and self.charge_scale not in self._dragging:
             self.charge_scale.set_value(limit)
@@ -1141,6 +1148,7 @@ class MrvApp:
         rainbow = st.get("kbd_rainbow")
         br = st.get("kbd_brightness")
         br = int(br) if br and str(br).isdigit() else 0
+        self.kbd_tabs.buttons["rainbow"].set_sensitive(bool(f.get("rainbow", True)))
         self.kbd_tabs.select("rainbow" if rainbow else ("off" if br == 0 else "solid"))
         if self.kbd_scale not in self._dragging:
             self.kbd_scale.set_value(br)
@@ -1238,6 +1246,8 @@ class MrvApp:
     def on_effect(self, key):
         if self._suppress:
             return True
+        if key == "rainbow" and not self.feats.get("rainbow", True):
+            return False
         cmd = {"op": "kbd", "effect": key}
         if key != "off" and int(self.kbd_scale.get_value()) == 0:
             cmd["brightness"] = 100
