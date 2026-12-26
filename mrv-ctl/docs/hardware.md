@@ -158,6 +158,31 @@ Ryzen 7 7735HS + RTX 4060 Laptop，Arch Linux 内核 `7.3.9-zen1`，NVIDIA `620.
 ### 充电
 
 - 本机没有 `charge_control_end_threshold`，`charge_types` 为 `Trickle / Standard / Long_Life`；
-  原厂充电策略是 EC `0x07A6` bit5:4 的三档（满充 / 平衡 / 保养），不是 `0x07B9` 的百分比限充。
-- 因此 `models.json` 中本机型标记 `capabilities.charge_limit = false`，`mrvctl charge` 与 GUI
-  会显示不支持；不能把苍龙的 `0x07B9` 百分比语义套到本机。
+  原厂充电策略是 EC `0x07A6` bit5:4 的三档，不是 `0x07B9` 的百分比限充。
+- 内核 `charge_types` 与本机 EC 的对应（写入后读 `0x07A6` 实测）：
+
+  | `charge_types` | 含义 | `0x07A6` 实测（bit5:4） |
+  |---|---|---|
+  | `Trickle` | 保养（stationary） | `0x28`（`0x20`） |
+  | `Long_Life` | 平衡（balanced） | `0x18`（`0x10`） |
+  | `Standard` | 满充（high capacity） | `0x08`（`0x00`） |
+
+- 因此 `models.json` 中本机型标记 `capabilities.charge_limit = false`（不支持 `0x07B9` 百分比）；
+  `mrvctl charge-type` 与 GUI 通过内核 `charge_types` 提供三档充电策略。三档均为固件侧设置，
+  测试后已恢复 `Standard`。
+
+### 其他可设置项（内核 sysfs）
+
+本机 `INOU0000:00/` 下还可设置以下选项；mrv-ctl 按节点存在性探测，写入后读回校验：
+
+| 选项 | sysfs | 实测结果 |
+|---|---|---|
+| GPU cTGP 偏移 | `ctgp_offset`（EC 0x0744） | 写 5 读回 5，`nvidia-smi` Current Power Limit 115 → 120 W；写 0 恢复 115 W |
+| USB-C 供电优先级 | `usb_c_power_priority` | `charging` ↔ `performance` 读写一致，已恢复 `charging` |
+| 插电自动开机 | `ac_auto_boot` | `0` ↔ `1` 读写一致，已恢复 `0` |
+| 关机/休眠 USB 供电 | `usb_powershare_high` | `0` ↔ `1` 读写一致，已恢复 `0` |
+
+- 充电策略、cTGP 偏移、USB-C 优先级会写入 `/var/lib/mrvd/state.json` 并在 `mrvd` 启动时恢复
+  （已实测重启 `mrvd` 后 `Trickle` / 3 W / `performance` 被恢复）。
+- `ac_auto_boot`、`usb_powershare_high` 与既有 Fn 锁等开关一样是固件位，不额外做状态恢复。
+- 这些节点在其它机型上不存在时，对应 CLI 会拒绝、GUI 会隐藏/禁用。
