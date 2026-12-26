@@ -44,6 +44,14 @@ EC_REG_PROFILE = 0x0751
 EC_REG_CHARGE = 0x07B9
 EC_WHITELIST = {EC_REG_PROFILE, EC_REG_CHARGE}
 
+CHARGE_TYPES_PATH = "/sys/class/power_supply/BAT0/charge_types"
+CHARGE_TYPE_MAP = {"trickle": "Trickle", "long_life": "Long_Life", "standard": "Standard"}
+CHARGE_TYPE_ALIASES = {
+    "trickle": "trickle", "stationary": "trickle", "保养": "trickle",
+    "long_life": "long_life", "long-life": "long_life", "longlife": "long_life", "balanced": "long_life", "平衡": "long_life",
+    "standard": "standard", "high_capacity": "standard", "full": "standard", "满充": "standard",
+}
+
 PROFILE_BITS = {"office": 0xA0, "balanced": 0x00, "boost": 0x10}
 PROFILE_CLEAR = 0xB0
 FAN_BOOST_BIT = 0x40        # 全速模式; 本机唯一实测有效的风扇写控制 (docs/probe/fan-experiment-3-direct.log)
@@ -77,7 +85,8 @@ LED_DIR = find_led_dir()
 INOU_DIR = "/sys/devices/platform/INOU0000:00"
 HWMON_DIR = "/sys/class/hwmon"
 # 允许客户端开关的 INOU sysfs 属性 (白名单, 其他属性如 ctgp_offset 不对外开放)
-TOGGLES = ("fn_lock", "super_key_enable", "breathing_in_suspend", "touchpad_toggle_enable")
+TOGGLES = ("fn_lock", "super_key_enable", "breathing_in_suspend", "touchpad_toggle_enable",
+           "ac_auto_boot", "usb_powershare_high")
 
 log = lambda msg: print(f"[mrvd] {time.strftime('%H:%M:%S')} {msg}", flush=True)
 
@@ -587,6 +596,9 @@ def probe_features(dsdt: dict) -> dict:
         "gates": gates,
         "profile": gates["profile"]["ok"],
         "charge": gates["charge"]["ok"],
+        "charge_types": os.path.exists(CHARGE_TYPES_PATH),
+        "ctgp_offset": os.path.exists(f"{inou}/ctgp_offset"),
+        "usb_c_power_priority": os.path.exists(f"{inou}/usb_c_power_priority"),
         "fan": bool(HW),
         "rgb": os.path.exists(f"{LED_DIR}/multi_intensity"),
         "rainbow": os.path.exists(f"{inou}/rainbow_animation") and caps.get("rainbow", True),
@@ -659,6 +671,88 @@ def mux_switch(mode: int) -> dict:
     ok = not out.startswith("Error")
     return {"ok": ok, "raw": out,
             "note": "切换后需重启系统完成显示输出切换" if ok else "ACPI 调用失败"}
+
+
+# ================================================================ 其他内核接口
+def _sysfs_write_verified(path, value, verify=True):
+    """写 sysfs 并在需要时读回校验；返回 (ok, 回读值/错误信息)"""
+    try:
+        with open(path, "w") as f:
+            f.write(value)
+    except OSError as e:
+        return False, str(e)
+    if not verify:
+        return True, None
+    back = read_text(path)
+    return back == value, back
+
+
+def normalize_charge_type(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return CHARGE_TYPE_ALIASES.get(value.strip().lower())
+
+
+def read_charge_type():
+    """读取 BAT0/charge_types 的当前选中项, 返回 trickle|long_life|standard"""
+    txt = read_text(CHARGE_TYPES_PATH)
+    if not txt:
+        return None
+    if "[" in txt and "]" in txt:
+        name = txt.split("[", 1)[1].split("]", 1)[0].strip()
+    else:
+        name = txt.strip().split()[0] if txt.strip() else ""
+    for key, kernel_name in CHARGE_TYPE_MAP.items():
+        if name.lower() == kernel_name.lower():
+            return key
+    return None
+
+
+def set_charge_type(value) -> dict:
+    key = normalize_charge_type(value)
+    if key is None:
+        return {"ok": False, "error": "充电策略取值: trickle | long_life | standard"}
+    if not os.path.exists(CHARGE_TYPES_PATH):
+        return {"ok": False, "error": "本机不支持电池充电策略"}
+    ok, err = _sysfs_write_verified(CHARGE_TYPES_PATH, CHARGE_TYPE_MAP[key], verify=False)
+    if not ok:
+        return {"ok": False, "error": f"写入失败: {err}"}
+    cur = read_charge_type()
+    if cur != key:
+        return {"ok": False, "error": f"读回不一致: {cur}"}
+    state_update(charge_type=key)
+    return {"ok": True, "charge_type": key}
+
+
+def set_ctgp_offset(value) -> dict:
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "cTGP 偏移需为 0-255 的整数"}
+    if not 0 <= v <= 255:
+        return {"ok": False, "error": "cTGP 偏移需为 0-255 的整数"}
+    p = f"{INOU_DIR}/ctgp_offset"
+    if not os.path.exists(p):
+        return {"ok": False, "error": "本机不支持 cTGP 偏移"}
+    ok, err = _sysfs_write_verified(p, str(v))
+    if not ok:
+        return {"ok": False, "error": f"写入失败: {err}"}
+    state_update(ctgp_offset=v)
+    return {"ok": True, "ctgp_offset": v}
+
+
+def set_usb_c_priority(value) -> dict:
+    value = str(value).strip().lower()
+    if value not in ("charging", "performance"):
+        return {"ok": False, "error": "USB-C 优先级取值: charging | performance"}
+    p = f"{INOU_DIR}/usb_c_power_priority"
+    if not os.path.exists(p):
+        return {"ok": False, "error": "本机不支持 USB-C 供电优先级"}
+    ok, err = _sysfs_write_verified(p, value)
+    if not ok:
+        return {"ok": False, "error": f"写入失败: {err}"}
+    state_update(usb_c_power_priority=value)
+    return {"ok": True, "usb_c_power_priority": value}
 
 
 # ================================================================ 限充
@@ -903,6 +997,10 @@ def status():
         "cpu_temp": (v := hw_read("temp1_input")) and float(v) / 1000,
         "gpu_temp": (v := hw_read("temp2_input")) and float(v) / 1000,
         "charge_limit_pct": charge_limit(),
+        "charge_type": read_charge_type(),
+        "ctgp_offset": (int(v) if (v := read_text(f"{INOU_DIR}/ctgp_offset")) is not None
+                        and v.isdigit() else None),
+        "usb_c_power_priority": read_text(f"{INOU_DIR}/usb_c_power_priority"),
         "fan_mode": guard.mode(),
         "fan_boost_ec": guard.ec_boost,
         "fan_guard": guard.guard,
@@ -947,6 +1045,12 @@ def handle_cmd(cmd):
         return set_profile(cmd.get("value", ""))
     if op == "charge":
         return set_charge_limit(int(cmd.get("value", 0)))
+    if op == "charge_type":
+        return set_charge_type(cmd.get("value", ""))
+    if op == "ctgp_offset":
+        return set_ctgp_offset(cmd.get("value"))
+    if op == "usb_c_power_priority":
+        return set_usb_c_priority(cmd.get("value", ""))
     if op == "kbd":
         return kbd_set(cmd.get("brightness"), cmd.get("rgb"), cmd.get("effect"))
     if op == "fan":
@@ -1079,6 +1183,18 @@ def restore_on_boot():
     if prof in PROFILE_BITS:
         r = set_profile(prof, kbd=False)
         log(f"开机恢复性能模式 {prof}: {r.get('ok')}")
+    ct = st.get("charge_type")
+    if ct and FEATURES_CACHE.get("charge_types"):
+        r = set_charge_type(ct)
+        log(f"开机恢复充电策略 {ct}: {r.get('ok')}")
+    ctgp = st.get("ctgp_offset")
+    if ctgp is not None and FEATURES_CACHE.get("ctgp_offset"):
+        r = set_ctgp_offset(ctgp)
+        log(f"开机恢复 cTGP 偏移 {ctgp}W: {r.get('ok')}")
+    usbc = st.get("usb_c_power_priority")
+    if usbc and FEATURES_CACHE.get("usb_c_power_priority"):
+        r = set_usb_c_priority(usbc)
+        log(f"开机恢复 USB-C 优先级 {usbc}: {r.get('ok')}")
     if st.get("fan_curve"):
         state_update(fan_curve=None)     # 旧版用户态曲线的残留状态
 
