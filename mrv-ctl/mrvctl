@@ -13,6 +13,10 @@ mrvctl — 机械革命 Linux 控制台 CLI
   mrvctl kbd color <R> <G> <B>         RGB 颜色 (0-200)
   mrvctl kbd effect solid|rainbow|off  灯效
   mrvctl charge <20-100>               电池限充
+  mrvctl charge-type trickle|long_life|standard  电池充电策略 (保养/平衡/满充)
+  mrvctl ctgp <0-255>                  GPU cTGP 偏移 (W)
+  mrvctl usbc charging|performance     USB-C 供电优先级
+  mrvctl toggle <name> on|off          开关 (fn_lock / super_key_enable / ... / ac_auto_boot)
   mrvctl mux query                     独显直连状态查询
   mrvctl mux dgpu|standard --yes       Mux 切换 (需重启生效, 谨慎)
   mrvctl info                          机型识别 / 档案 / 能力门槛
@@ -76,7 +80,18 @@ def cmd_status(r):
     g = r.get("fan_guard") or {}
     guard = f"开 ≥{g.get('on')}°C / 关 ≤{g.get('off')}°C" if g.get("enabled") else "关闭"
     print(f"风扇模式   : {desc}  (高温自动强冷: {guard})")
-    print(f"限充阈值   : {fmt(r.get('charge_limit_pct'), '', '%', 'EC 读取失败')}")
+    f = r.get("features") or {}
+    limit = (fmt(r.get("charge_limit_pct"), "", "%", "EC 读取失败")
+             if f.get("charge", True) else "本机不支持百分比限充 (固件三档充电策略)")
+    print(f"限充阈值   : {limit}")
+    if f.get("charge_types"):
+        ct = r.get("charge_type")
+        names = {"trickle": "保养", "long_life": "平衡", "standard": "满充"}
+        print(f"充电策略   : {names.get(ct, ct)} ({ct})" if ct else "充电策略   : 读取失败")
+    if f.get("ctgp_offset"):
+        print(f"cTGP 偏移  : {fmt(r.get('ctgp_offset'), '', ' W', '读取失败')}")
+    if f.get("usb_c_power_priority"):
+        print(f"USB-C 优先级: {r.get('usb_c_power_priority') or '读取失败'}")
     effect = "彩虹" if r.get("kbd_rainbow") else "单色"
     print(f"键盘灯     : {effect} RGB({r.get('kbd_rgb')}) 亮度 {r.get('kbd_brightness')}")
 
@@ -170,6 +185,28 @@ def main():
             sys.exit("用法: mrvctl charge <20-100>")
         r = call({"op": "charge", "value": int(rest[0])})
         done(r, f"限充阈值 -> {r.get('limit')}%")
+    elif op == "charge-type":
+        if not rest:
+            sys.exit("用法: mrvctl charge-type trickle|long_life|standard")
+        r = call({"op": "charge_type", "value": rest[0]})
+        done(r, f"充电策略 -> {r.get('charge_type')}")
+    elif op == "ctgp":
+        if not rest or not rest[0].isdigit():
+            sys.exit("用法: mrvctl ctgp <0-255>")
+        r = call({"op": "ctgp_offset", "value": int(rest[0])})
+        done(r, f"cTGP 偏移 -> {r.get('ctgp_offset')} W")
+    elif op == "usbc":
+        if not rest or rest[0] not in ("charging", "performance"):
+            sys.exit("用法: mrvctl usbc charging|performance")
+        r = call({"op": "usb_c_power_priority", "value": rest[0]})
+        done(r, f"USB-C 优先级 -> {r.get('usb_c_power_priority')}")
+    elif op == "toggle":
+        if len(rest) < 2 or rest[1] not in ("on", "off"):
+            sys.exit("用法: mrvctl toggle <name> on|off "
+                     "(fn_lock | super_key_enable | breathing_in_suspend | "
+                     "touchpad_toggle_enable | ac_auto_boot | usb_powershare_high)")
+        r = call({"op": "toggle", "name": rest[0], "value": rest[1] == "on"})
+        done(r, f"{rest[0]} -> {rest[1]}")
     elif op == "mux":
         if rest and rest[0] == "query":
             r = call({"op": "mux", "value": "query"})

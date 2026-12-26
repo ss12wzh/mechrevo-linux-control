@@ -48,9 +48,15 @@ PPT_SOURCE = {"calibrated": "本机校准", "model": "内置档案"}
 KBD_EFFECTS = (("solid", "单色"), ("rainbow", "彩虹"), ("off", "关闭"))
 # 键盘灯预设色 (multi_intensity 各通道 0-200)
 SWATCHES = ((200, 200, 200), (185, 40, 46), (200, 110, 30), (120, 200, 160), (40, 120, 200), (130, 70, 200))
+CHARGE_TYPES = (("trickle", "保养"), ("long_life", "平衡"), ("standard", "满充"))
+CHARGE_TYPE_NAMES = dict(CHARGE_TYPES)
+USB_PRIORITY_MODES = (("charging", "充电优先"), ("performance", "性能优先"))
+USB_PRIORITY_NAMES = dict(USB_PRIORITY_MODES)
 TOGGLE_ROWS = (("fn_lock", "Fn 锁定", "Fn 键默认按下"),
                ("super_key_enable", "超级键", "启用 Win / Super 键"),
-               ("breathing_in_suspend", "睡眠呼吸灯", "休眠时电源灯呼吸"))
+               ("breathing_in_suspend", "睡眠呼吸灯", "休眠时电源灯呼吸"),
+               ("ac_auto_boot", "插电自动开机", "接通电源后自动开机"),
+               ("usb_powershare_high", "关机 USB 供电", "关机/休眠时 USB 保持供电"))
 
 # ============================================================ 视觉主题
 CSS = """
@@ -65,6 +71,8 @@ CSS = """
 
 /* 透明窗口本身不画任何东西, 圆角面板和阴影都在 SHADOW_MARGIN 以内 */
 window.mrv-window, window.mrv-window.background { background-color: transparent; background-image: none; }
+/* KDE Wayland 保留原生标题栏时: 窗口用不透明底色填满, 不再留透明阴影边距 */
+window.mrv-window.native, window.mrv-window.native.background { background-color: rgb(40, 44, 50); background-image: none; }
 
 .shell, .bubble, popover.mrv-menu {
   font-family: "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
@@ -327,6 +335,15 @@ def enable_rgba(win):
     return False
 
 
+def use_native_chrome():
+    """KDE Wayland 下 GTK 由 kde-gtk-config 的 window-decorations 模块加服务端标题栏。
+    此时保留原生装饰, 不画自绘标题栏/透明边距, 避免双重标题栏和白边。"""
+    desktop = (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper()
+    display = Gdk.Display.get_default()
+    backend = display.get_name() if display else ""
+    return "KDE" in desktop and (backend or "").startswith("wayland")
+
+
 class Tween:
     """数值滚动到新值 (对应 token-monitor 总数的计数动画)"""
 
@@ -544,6 +561,7 @@ class MrvApp:
         self._fan_peak = 6000
         self._pending_mux = None
         self._dragging = set()          # 正在拖动的滑条, 刷新时不回写
+        self.native_chrome = use_native_chrome()
 
         css = Gtk.CssProvider()
         css.load_from_data(CSS.encode("utf-8"))
@@ -551,10 +569,14 @@ class MrvApp:
             Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
         self.win = Gtk.Window(title="mrv-ctl")
-        self.win.set_decorated(False)
+        self.win.set_decorated(self.native_chrome)
         self.win.set_resizable(False)
         self.win.set_icon_name("mrv-ctl")
-        rgba = enable_rgba(self.win)
+        if self.native_chrome:
+            add_class(self.win, "mrv-window", "native")
+            rgba = False
+        else:
+            rgba = enable_rgba(self.win)
         margin = SHADOW_MARGIN if rgba else 0
         self.win.connect("delete-event", self.on_delete)
         self.win.connect("destroy", self.on_quit)
@@ -572,6 +594,7 @@ class MrvApp:
         shell.pack_start(self.status_lbl, False, False, 0)
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=160)
+        self.stack.set_vhomogeneous(False)      # 高度跟随当前页, 不取两页最大值
         self.stack.add_named(self._scroll(self._build_overview()), "overview")
         self.stack.add_named(self._scroll(self._build_controls()), "controls")
         shell.pack_start(self.stack, True, True, 0)
@@ -601,6 +624,21 @@ class MrvApp:
         return sw
 
     def _build_titlebar(self):
+        if self.native_chrome:
+            # KDE 已提供标题栏和窗口按钮; 这里只保留在线指示点与档位切换
+            bar = Gtk.Box(spacing=8)
+            bar.set_size_request(-1, 26)
+            self.live_dot = add_class(Gtk.Box(), "live-dot")
+            self.live_dot.set_valign(Gtk.Align.CENTER)
+            center = Gtk.Box(spacing=8)
+            center.set_halign(Gtk.Align.CENTER)
+            center.pack_start(self.live_dot, False, False, 0)
+            self.profile_tabs = Segmented(PROFILES, self.on_profile)
+            self.profile_tabs.set_valign(Gtk.Align.CENTER)
+            center.pack_start(self.profile_tabs, False, False, 0)
+            bar.pack_start(center, True, True, 0)
+            return bar
+
         ev = Gtk.EventBox()
         ev.set_visible_window(False)
         ev.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
@@ -675,7 +713,7 @@ class MrvApp:
         page.pack_start(self.sec_fan, False, False, 0)
 
         self.sec_bat = Section("battery-full-symbolic", "电池", last=True)
-        self.m_bat = {k: Metric(n) for k, n in (("cap", "电量"), ("limit", "充电上限"))}
+        self.m_bat = {k: Metric(n) for k, n in (("cap", "电量"), ("limit", "充电"))}
         self.sec_bat.grid(list(self.m_bat.values()))
         page.pack_start(self.sec_bat, False, False, 0)
         return page
@@ -727,6 +765,7 @@ class MrvApp:
 
         # 充电上限
         sec = Section("battery-good-charging-symbolic", "充电上限")
+        self.sec_charge = sec
         sec.meta.set_text("长期插电建议 80%")
         self.charge_val = sec.plan
         self.charge_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 20, 100, 5)
@@ -736,6 +775,41 @@ class MrvApp:
         self.charge_scale.connect("button-release-event", self.on_charge)
         self.charge_scale.connect("key-release-event", self.on_charge)
         sec.pack_start(self.charge_scale, False, False, 0)
+        page.pack_start(sec, False, False, 0)
+
+        # 充电策略 (内核 battery charge types)
+        sec = Section("battery-good-charging-symbolic", "充电策略")
+        self.sec_charge_type = sec
+        sec.meta.set_text("长期插电建议保养或平衡")
+        self.charge_type_tabs = Segmented(CHARGE_TYPES, self.on_charge_type, wide=True)
+        sec.pack_start(self.charge_type_tabs, False, False, 0)
+        sec.set_visible(False)
+        page.pack_start(sec, False, False, 0)
+
+        # USB-C 供电优先级
+        sec = Section("preferences-system-symbolic", "USB-C 供电")
+        self.sec_usbc = sec
+        sec.meta.set_text("PD 供电优先级")
+        self.usbc_tabs = Segmented(USB_PRIORITY_MODES, self.on_usbc, wide=True)
+        sec.pack_start(self.usbc_tabs, False, False, 0)
+        sec.set_visible(False)
+        page.pack_start(sec, False, False, 0)
+
+        # GPU cTGP 偏移
+        sec = Section("video-display-symbolic", "GPU cTGP 偏移")
+        self.sec_ctgp = sec
+        sec.meta.set_text("提高 GPU 基础功耗上限；需 NVIDIA 驱动支持")
+        line = Gtk.Box(spacing=8)
+        line.pack_start(label("偏移", "metric-label"), False, False, 0)
+        self.ctgp_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
+        self.ctgp_scale.set_draw_value(False)
+        self._track_drag(self.ctgp_scale)
+        self.ctgp_scale.connect("button-release-event", self.on_ctgp)
+        self.ctgp_scale.connect("key-release-event", self.on_ctgp)
+        line.pack_start(self.ctgp_scale, True, True, 0)
+        line.pack_end(label("W", "metric-label"), False, False, 0)
+        sec.pack_start(line, False, False, 0)
+        sec.set_visible(False)
         page.pack_start(sec, False, False, 0)
 
         # 键盘灯
@@ -1117,7 +1191,12 @@ class MrvApp:
         self.sec_bat.meta.set_text(state)
         self.m_bat["cap"].update(f"{cap}%" if cap is not None else "—", (cap or 0) / 100,
                                  "crit" if cap is not None and cap < 20 else "accent")
-        self.m_bat["limit"].update(f"{limit}%" if limit is not None else "读取失败", (limit or 0) / 100, "accent")
+        if f.get("charge_types"):
+            self.m_bat["limit"].update(CHARGE_TYPE_NAMES.get(st.get("charge_type"), "—"), 0, "accent")
+        elif not f.get("charge", True):
+            self.m_bat["limit"].update("不支持", 0, "accent")
+        else:
+            self.m_bat["limit"].update(f"{limit}%" if limit is not None else "读取失败", (limit or 0) / 100, "accent")
 
     def _apply_controls(self, st):
         f = self.feats
@@ -1130,17 +1209,45 @@ class MrvApp:
         self.guard_desc.set_text(f"≥{g.get('on')}°C 全速, 回落到 {g.get('off')}°C 交还 EC")
         for b in self.fan_tabs.buttons.values():
             b.set_sensitive(bool(f.get("fan_boost")))
+        self.sec_mux.set_visible(bool(f.get("mux")))
         if not f.get("mux"):
             for b in self.mux_tabs.buttons.values():
                 b.set_sensitive(False)
+        charge_ok = bool(f.get("charge", True))
+        self.sec_charge.set_visible(charge_ok)
+        self.charge_scale.set_sensitive(charge_ok)
+        self.sec_charge.meta.set_text("长期插电建议 80%" if charge_ok else "本机不支持百分比限充")
         limit = st.get("charge_limit_pct")
         if limit is not None and self.charge_scale not in self._dragging:
             self.charge_scale.set_value(limit)
         self.charge_val.set_text(f"{int(self.charge_scale.get_value())}%")
 
+        charge_types = bool(f.get("charge_types"))
+        self.sec_charge_type.set_visible(charge_types)
+        if charge_types:
+            ct = st.get("charge_type")
+            self.charge_type_tabs.select(ct if ct in CHARGE_TYPE_NAMES else None)
+            self.sec_charge_type.plan.set_text(CHARGE_TYPE_NAMES.get(ct, ""))
+
+        usbc_ok = bool(f.get("usb_c_power_priority"))
+        self.sec_usbc.set_visible(usbc_ok)
+        if usbc_ok:
+            uv = st.get("usb_c_power_priority")
+            self.usbc_tabs.select(uv if uv in USB_PRIORITY_NAMES else None)
+            self.sec_usbc.plan.set_text(USB_PRIORITY_NAMES.get(uv, ""))
+
+        ctgp_ok = bool(f.get("ctgp_offset"))
+        self.sec_ctgp.set_visible(ctgp_ok)
+        if ctgp_ok:
+            v = st.get("ctgp_offset")
+            if v is not None and self.ctgp_scale not in self._dragging:
+                self.ctgp_scale.set_value(v)
+            self.sec_ctgp.plan.set_text(f"{v} W" if v is not None else "")
+
         rainbow = st.get("kbd_rainbow")
         br = st.get("kbd_brightness")
         br = int(br) if br and str(br).isdigit() else 0
+        self.kbd_tabs.buttons["rainbow"].set_sensitive(bool(f.get("rainbow", True)))
         self.kbd_tabs.select("rainbow" if rainbow else ("off" if br == 0 else "solid"))
         if self.kbd_scale not in self._dragging:
             self.kbd_scale.set_value(br)
@@ -1235,9 +1342,26 @@ class MrvApp:
             self._send({"op": "charge", "value": int(self.charge_scale.get_value())})
         return False
 
+    def on_charge_type(self, key):
+        if not self._suppress:
+            self._send({"op": "charge_type", "value": key})
+        return True
+
+    def on_usbc(self, key):
+        if not self._suppress:
+            self._send({"op": "usb_c_power_priority", "value": key})
+        return True
+
+    def on_ctgp(self, *a):
+        if not self._suppress:
+            self._send({"op": "ctgp_offset", "value": int(self.ctgp_scale.get_value())})
+        return False
+
     def on_effect(self, key):
         if self._suppress:
             return True
+        if key == "rainbow" and not self.feats.get("rainbow", True):
+            return False
         cmd = {"op": "kbd", "effect": key}
         if key != "off" and int(self.kbd_scale.get_value()) == 0:
             cmd["brightness"] = 100

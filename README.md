@@ -30,6 +30,8 @@ mrv-ctl 直接对接固件已经提供的通道（EC 寄存器、DSDT 方法、�
 | 高温自动强冷 | ✅ | 默认 ≥ 88°C 全速、≤ 78°C 交还 EC 曲线，阈值可调 |
 | 键盘灯 | ✅ | 亮度、RGB 颜色、彩虹动画、离电自动关灯 |
 | 电池限充 | ✅ | 20–100% |
+| 电池充电策略 | ✅ | 内核 `charge_types`：保养 / 平衡 / 满充（本机 GM6BG0Q 实测） |
+| GPU cTGP 偏移 / USB-C 供电优先级 / 插电自启 / 关机 USB 供电 | ✅ | 按内核 `uniwill_laptop` sysfs 能力自动显示 |
 | 独显直连（MUX） | 🧪 实验 | 标准 / 直连切换，重启生效；集显模式未实现 |
 | 功耗墙校准 | ✅ | `mrvctl calibrate` 在本机实测各档 CPU 功耗墙 |
 | Fn 锁定 / 超级键 / 睡眠呼吸灯 | ✅ | 按机型能力自动显示 |
@@ -55,6 +57,7 @@ CPU 负载为 `openssl speed` 32 进程 45 秒，独显负载为 `glmark2` 4K �
 | 机型 | 状态 |
 |---|---|
 | 机械革命 苍龙（M6DR55xx, R9 8945HX + RTX 5060） | ✅ 完整实测 |
+| 机械革命 蛟龙 16K（GM6BG0Q, R7 7735HS + RTX 4060） | 🧪 部分实测：性能档 / 强冷 / 键盘灯亮度与 RGB；不支持百分比限充与 MUX |
 | 其它机械革命 / Uniwill 准系统游戏本 | ⚠️ 未验证：能装，功能按探测结果开放，不套用任何功耗数值 |
 
 mrv-ctl 启动时会识别机型（DMI、BIOS、EC 平台代际、CPU、GPU），并按 DSDT 里是否存在对应的 ACPI 方法决定开放哪些功能。可以用 `mrvctl info` 查看本机的识别结果。欢迎提交新机型，流程见 [参与贡献](#参与贡献)。
@@ -104,6 +107,11 @@ mrvctl kbd 150                     # 键盘灯亮度 0-200
 mrvctl kbd color 0 120 200         # RGB 颜色
 mrvctl kbd effect rainbow          # solid | rainbow | off
 mrvctl charge 80                   # 充电上限
+mrvctl charge-type long_life       # 充电策略：trickle(保养) | long_life(平衡) | standard(满充)
+mrvctl ctgp 5                      # GPU cTGP 偏移（W）
+mrvctl usbc performance            # USB-C 供电优先级：charging | performance
+mrvctl toggle ac_auto_boot on      # 插电自动开机
+mrvctl toggle usb_powershare_high on  # 关机/休眠 USB 供电
 mrvctl mux query                   # 独显直连状态
 mrvctl mux dgpu --yes              # 切换到独显直连（重启生效）
 mrvctl info                        # 机型识别 / 档案 / 能力门槛

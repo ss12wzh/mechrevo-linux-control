@@ -107,3 +107,85 @@ mrv-ctl 据此提供"手动强冷 + 高温自动强冷"。
 - `systemctl restart dbus` 会杀掉图形会话；改 D-Bus 配置用 `systemctl kill -s HUP dbus`。
 - 独显 runtime suspend 时调用 `nvidia-smi` 会把它唤醒，mrvd 在独显休眠时不查询。
 - `cpuinfo_max_freq` 在关闭睿频后变为基础频率，最高睿频读 `amd_pstate_max_freq`。
+- KDE Wayland 下 `kde-gtk-config` 的 `window-decorations-gtk-module` 会强制 GTK 窗口使用
+  KDE 标题栏（即使应用调用 `set_decorated(False)`）；mrv-gui 检测到 KDE + Wayland 时改用
+  原生标题栏并关闭透明阴影边距。`Gtk.Stack.set_vhomogeneous(False)` 可让窗口高度跟随当前页。
+
+## GM6BG0Q（蛟龙 16K）实测记录
+
+验证机：MECHREVO Jiaolong16Q Series GM6BG0Q（同方 Uniwill GM6BG0Q 模具），BIOS `N.1.24A08`，
+Ryzen 7 7735HS + RTX 4060 Laptop，Arch Linux 内核 `7.3.9-zen1`，NVIDIA `620.85.02`。
+只读探测原始输出见 [`docs/probe/probe-GM6BG0Q-N.1.24A08.txt`](probe/probe-GM6BG0Q-N.1.24A08.txt)。
+
+### EC 通道与能力
+
+- DSDT 含 `ECRR`/`ECRW`/`WKBC`/`RKBC`/`PLIM`，**没有** `PMSF`/`DGPS`/`IGPS`；EC 平台代际 GFID = 17（`0x11`），`0x0740 = 0x10`。
+- 写 EC 走 `\_SB.AMW0.WKBC` 命令通道，读走 `\_SB.INOU.ECRR`，经 `acpi_call`。
+- 内核 7.3 主线 `uniwill_laptop` 的 DMI 表不含 MECHREVO，需要 `force=1` 才能绑定；绑定后得到
+  `uniwill:multicolor:kbd_backlight` 与 `uniwill:multicolor:status` 两个 LED。后者是本机不存在的灯条，
+  `rainbow_animation` 属性控制的也是灯条（驱动里的 `LIGHTBAR_WELCOME`），不是键盘。
+
+### 性能档（`0x0751`）
+
+三档写入后读 `0x046A`（当前 SPL）验证，写回平衡档恢复，全部实测生效：
+
+| `0x0751` | 档位 | `0x046A` 当前 SPL |
+|---|---|---|
+| `0xA0` | 静音（office） | 35 W |
+| `0x00` | 平衡（balanced） | 65 W |
+| `0x10` | 性能（boost） | 80 W |
+
+- `0x0751` 写入值与苍龙验证机一致；读取 `0x0751 & 0xB0` 可正确识别三档。
+- 本机 `0x0788`（cTGP 基础）、`0x07F7`（TPP）读数为 0，`0x07D5`（Dynamic Boost 偏移）为 25 W；
+  GPU 当前上限由 `nvidia-smi` 看到的是 115 W（默认/当前），最大 140 W，切档未观察到变化，
+  与苍龙不同；不要套用苍龙的 105/85/115 W 表。
+- 未做 `mrvctl calibrate` 的 RAPL 满载校准，因此 `models.json` 中本机型不写 `cpu_ppt_w`。
+
+### 风扇
+
+- `0x0751` bit6（全速模式）实测有效：写入 `0x40` 后两个风扇约 3 秒内由 3049/2444 RPM 升到
+  5233/5133 RPM，清位后约 3 秒回落到 2945/2570 RPM（EC 固件曲线接管）。
+- `mrvctl fan boost` / `fan auto` 与高温自动强冷均走此位；高温自动强冷在 ≥88°C 触发后保持到 ≤78°C。
+- 风扇曲线表 `0x0F00-0x0F5F` 在当前 Linux 三项下读出全 0（与社区在 GM6BG0Q 上的观察一致），未尝试自定义曲线。
+
+### 键盘灯
+
+- 真正的键盘背光是 `uniwill:multicolor:kbd_backlight`：`max_brightness = 4`，
+  `multi_max_intensity = 50 50 50`。`uniwill:multicolor:status` 是 force=1 下出现的灯条节点
+  （`max_brightness = 200`），本机没有灯条，不能用来控制键盘。
+- mrv-ctl 统一使用 0-200 逻辑刻度：驱动按设备 `max_brightness` / `multi_max_intensity`
+  缩放写入与显示；苍龙（200 刻度）行为不变，本机 4 档亮度按比例映射，RGB 0-50 也按比例映射。
+- 键盘彩虹动画在本机不可用（`rainbow_animation` 是灯条功能）；由 `models.json` 的
+  `capabilities.rainbow = false` 关闭。
+
+### 充电
+
+- 本机没有 `charge_control_end_threshold`，`charge_types` 为 `Trickle / Standard / Long_Life`；
+  原厂充电策略是 EC `0x07A6` bit5:4 的三档，不是 `0x07B9` 的百分比限充。
+- 内核 `charge_types` 与本机 EC 的对应（写入后读 `0x07A6` 实测）：
+
+  | `charge_types` | 含义 | `0x07A6` 实测（bit5:4） |
+  |---|---|---|
+  | `Trickle` | 保养（stationary） | `0x28`（`0x20`） |
+  | `Long_Life` | 平衡（balanced） | `0x18`（`0x10`） |
+  | `Standard` | 满充（high capacity） | `0x08`（`0x00`） |
+
+- 因此 `models.json` 中本机型标记 `capabilities.charge_limit = false`（不支持 `0x07B9` 百分比）；
+  `mrvctl charge-type` 与 GUI 通过内核 `charge_types` 提供三档充电策略。三档均为固件侧设置，
+  测试后已恢复 `Standard`。
+
+### 其他可设置项（内核 sysfs）
+
+本机 `INOU0000:00/` 下还可设置以下选项；mrv-ctl 按节点存在性探测，写入后读回校验：
+
+| 选项 | sysfs | 实测结果 |
+|---|---|---|
+| GPU cTGP 偏移 | `ctgp_offset`（EC 0x0744） | 写 5 读回 5，`nvidia-smi` Current Power Limit 115 → 120 W；写 0 恢复 115 W |
+| USB-C 供电优先级 | `usb_c_power_priority` | `charging` ↔ `performance` 读写一致，已恢复 `charging` |
+| 插电自动开机 | `ac_auto_boot` | `0` ↔ `1` 读写一致，已恢复 `0` |
+| 关机/休眠 USB 供电 | `usb_powershare_high` | `0` ↔ `1` 读写一致，已恢复 `0` |
+
+- 充电策略、cTGP 偏移、USB-C 优先级会写入 `/var/lib/mrvd/state.json` 并在 `mrvd` 启动时恢复
+  （已实测重启 `mrvd` 后 `Trickle` / 3 W / `performance` 被恢复）。
+- `ac_auto_boot`、`usb_powershare_high` 与既有 Fn 锁等开关一样是固件位，不额外做状态恢复。
+- 这些节点在其它机型上不存在时，对应 CLI 会拒绝、GUI 会隐藏/禁用。

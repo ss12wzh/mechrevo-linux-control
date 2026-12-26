@@ -1,5 +1,14 @@
 # 变更记录
 
+## 未发布
+
+- 键盘灯 LED 自动探测：优先 `uniwill:multicolor:kbd_backlight`，回退 `status`；按 `max_brightness` / `multi_max_intensity` 缩放 0-200 逻辑刻度，适配 4 档亮度与 0-50 RGB（苍龙等 200 刻度设备行为不变）
+- 新增机械革命 蛟龙 16K（GM6BG0Q）机型档案：实测档位 `0xA0`/`0x00`/`0x10` 对应 SPL 35/65/80W、强冷有效；关闭百分比限充与键盘彩虹动画，GUI/CLI 显示不支持原因
+- 新增电池充电策略（内核 `charge_types`：`Trickle` / `Long_Life` / `Standard`）、GPU cTGP 偏移（`ctgp_offset`）、USB-C 供电优先级（`usb_c_power_priority`）、插电自动开机与关机 USB 供电开关；按 sysfs 存在性探测，写入后读回校验
+- 充电策略、cTGP 偏移、USB-C 优先级保存到状态文件，守护进程/开机启动时自动恢复
+- KDE Wayland 窗口适配：检测到 KDE 原生标题栏时保留 KDE 窗口装饰，去掉自绘标题栏、窗口按钮和透明阴影边距；隐藏本机不支持的百分比限充与 MUX 区块；Stack 高度跟随当前页面，避免底部大片空白
+- 新增 `docs/probe/probe-GM6BG0Q-N.1.24A08.txt` 与 `docs/hardware.md` 中的 GM6BG0Q 实测记录
+
 ## 3.4.3 — 2026-09-25 · 多机型适配
 
 - 新增机型适配层 `mrvmodel.py` + `data/models.json`：识别 DMI / BIOS / EC 平台代际 / CPU / GPU PCI ID，匹配已验证机型档案；按 DSDT 方法与 EC 可读性决定各功能是否开放，并给出原因
