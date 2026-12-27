@@ -333,7 +333,12 @@ def set_ppd_sync(enabled) -> dict:
     target = PPD_PROFILE_MAP.get(ppd) if ppd else None
     applied = target
     if target:
-        r = set_profile(target, kbd=False)
+        act = PROFILE_ACTIONS.get(target) or {}
+        if act.get("epp"):
+            apply_epp(act["epp"])
+        # PPD 用 per-policy boost 管理睿频; 全局 boost 必须保持为 1, 否则 PPD 切回 balanced 会失败
+        apply_cpu_boost(True)
+        r = set_profile(target, link=False)
         if not r.get("ok"):
             applied = None
     log(f"PPD 同步: {'开' if enabled else '关'}"
@@ -342,7 +347,7 @@ def set_ppd_sync(enabled) -> dict:
 
 
 def ppd_sync_loop():
-    """仅单向跟随: PPD ActiveProfile -> mrv-ctl EC 档位 (kbd=False, 不动键盘灯)"""
+    """仅单向跟随: PPD ActiveProfile -> mrv-ctl EC 档位 (不接管 CPU/灯效)"""
     if not FEATURES_CACHE.get("profile", True):
         return
     last_ppd = None
@@ -355,9 +360,12 @@ def ppd_sync_loop():
                 ppd = ppd_active_profile()
                 if ppd and ppd != last_ppd:
                     target = PPD_PROFILE_MAP.get(ppd)
-                    if target and get_profile() != target:
-                        r = set_profile(target, kbd=False)
-                        log(f"PPD 同步: {ppd} -> {target}: {'OK' if r.get('ok') else 'FAIL'}")
+                    if target:
+                        # PPD 负责 CPU EPP/睿频; 只切 EC 档位, 并把全局 boost 保持为 1
+                        apply_cpu_boost(True)
+                        if get_profile() != target:
+                            r = set_profile(target, link=False)
+                            log(f"PPD 同步: {ppd} -> {target}: {'OK' if r.get('ok') else 'FAIL'}")
                     last_ppd = ppd
         except Exception as e:
             log(f"WARN PPD 同步: {e}")

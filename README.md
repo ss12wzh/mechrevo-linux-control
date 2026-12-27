@@ -26,7 +26,7 @@ mrv-ctl 直接对接固件已经提供的通道（EC 寄存器、DSDT 方法、�
 |---|---|---|
 | 独显功耗解锁 50W → 115W | ✅ | 安装时自动修复 `nvidia-powerd`（NVPCF / Dynamic Boost） |
 | 性能模式 静音 / 平衡 / 狂暴 | ✅ 实测生效 | EC 固件按档位切换 CPU 功耗墙并通知 NVIDIA 驱动；静音档额外关闭 CPU 睿频 |
-| KDE/PPD 档位同步 | ✅ | 可选开关；监听 `net.hadess.PowerProfiles`，省电→office、平衡→balanced、性能→boost（不改键盘灯） |
+| KDE/PPD 档位同步 | ✅ | 可选开关；监听 `net.hadess.PowerProfiles`，省电→office、平衡→balanced、性能→boost（只切 EC 档位，CPU 策略交给 PPD，不改键盘灯） |
 | 风扇强冷 | ✅ | EC 全速模式，2 秒内 2900 → 4690 RPM |
 | 高温自动强冷 | ✅ | 默认 ≥ 88°C 全速、≤ 78°C 交还 EC 曲线，阈值可调 |
 | 键盘灯 | ✅ | 亮度、RGB 颜色、彩虹动画、离电自动关灯 |
@@ -116,7 +116,7 @@ mrvctl calibrate                   # 本机实测各档 CPU 功耗墙（约 2 �
 
 ### 与 KDE 电源管理联动
 
-KDE 电源管理里的“省电 / 平衡 / 性能”由 power-profiles-daemon 管理。打开 `mrvctl ppd-sync on`（或 GUI 的“PPD 同步”开关）后，`mrvd` 会单向跟随 PPD 的 `ActiveProfile` 变化并调整 EC 档位，仅在守护进程运行时生效；默认关闭，且同步时不改键盘灯亮度 / RGB：
+KDE 电源管理里的“省电 / 平衡 / 性能”由 power-profiles-daemon 管理。打开 `mrvctl ppd-sync on`（或 GUI 的“PPD 同步”开关）后，`mrvd` 会单向跟随 PPD 的 `ActiveProfile` 变化并调整 EC 档位，仅在守护进程运行时生效；默认关闭。同步时只切 EC 档位，CPU 的 EPP/睿频仍由 PPD 管理（避免双方同时写 CPU boost 冲突），也不改键盘灯亮度 / RGB：
 
 | KDE / PPD | mrv-ctl | EC 功耗墙 |
 |---|---|---|
