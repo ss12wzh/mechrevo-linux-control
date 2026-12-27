@@ -6,6 +6,7 @@ mrvctl — 机械革命 Linux 控制台 CLI
 用法:
   mrvctl status                        整机状态
   mrvctl profile office|balanced|boost 性能模式
+  mrvctl ppd-sync on|off               跟随 KDE/PPD 电源档位同步 EC 档位
   mrvctl fan auto                      风扇交还 EC 固件曲线
   mrvctl fan boost                     强冷 (EC 全速模式)
   mrvctl fan guard on|off [开 关]      高温自动强冷, 如 fan guard on 88 78
@@ -56,6 +57,7 @@ def fmt(v, spec="", unit="", none="--"):
 
 def cmd_status(r):
     print(f"性能模式   : {r.get('profile')}")
+    print(f"PPD 同步   : {'开' if r.get('ppd_sync') else '关'}")
     p = r.get("platform") or {}
     src = PPT_SOURCE.get(p.get("cpu_ppt_source"), "")
     cap = f"CPU 功耗墙 ≈{p['cpu_ppt_w']} W ({src}) · " if p.get("cpu_ppt_w") else ""
@@ -139,6 +141,18 @@ def main():
             sys.exit("用法: mrvctl profile office|balanced|boost")
         r = call({"op": "profile", "value": rest[0]})
         done(r, f"已切换: {r.get('profile')}")
+    elif op == "ppd-sync":
+        if not rest or rest[0] not in ("on", "off"):
+            sys.exit("用法: mrvctl ppd-sync on|off")
+        r = call({"op": "ppd_sync", "enabled": rest[0] == "on"})
+        msg = f"PPD 同步 -> {'开' if r.get('ppd_sync') else '关'}"
+        if r.get("ppd_sync"):
+            ppd = r.get("ppd_profile")
+            if ppd:
+                msg += f" (当前 PPD={ppd} -> EC={r.get('applied') or '未应用'})"
+            else:
+                msg += " (未检测到 PPD; 守护进程会在 PPD 可用后对齐)"
+        done(r, msg)
     elif op == "fan":
         if rest and rest[0] == "auto":
             done(call({"op": "fan", "value": "auto"}), "风扇已交还 EC 固件曲线")
