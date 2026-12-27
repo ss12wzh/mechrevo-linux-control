@@ -324,6 +324,32 @@ def ppd_active_profile():
         return None
 
 
+def _ppd_align_cpu(target: str):
+    """把 CPU 状态对齐到 PPD 当前档位, 之后 CPU 策略仍由 PPD 管.
+
+    PPD 的 amd_pstate 用 per-policy boost 控制睿频, 全局 boost 必须保持为 1,
+    否则 PPD 从 power-saver 切回 balanced 时会写 policy*/boost=1 失败。
+    office 对应 PPD power-saver: 全局 1 之后再把各 policy 写回 0。
+    """
+    act = PROFILE_ACTIONS.get(target) or {}
+    if act.get("epp"):
+        apply_epp(act["epp"])
+    apply_cpu_boost(True)
+    if target != "office":
+        return
+    try:
+        for name in os.listdir("/sys/devices/system/cpu/cpufreq"):
+            if not name.startswith("policy"):
+                continue
+            try:
+                with open(f"/sys/devices/system/cpu/cpufreq/{name}/boost", "w") as f:
+                    f.write("0")
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def set_ppd_sync(enabled) -> dict:
     enabled = bool(enabled)
     if enabled and not FEATURES_CACHE.get("profile", True):
@@ -333,11 +359,7 @@ def set_ppd_sync(enabled) -> dict:
     target = PPD_PROFILE_MAP.get(ppd) if ppd else None
     applied = target
     if target:
-        act = PROFILE_ACTIONS.get(target) or {}
-        if act.get("epp"):
-            apply_epp(act["epp"])
-        # PPD 用 per-policy boost 管理睿频; 全局 boost 必须保持为 1, 否则 PPD 切回 balanced 会失败
-        apply_cpu_boost(True)
+        _ppd_align_cpu(target)
         r = set_profile(target, link=False)
         if not r.get("ok"):
             applied = None
@@ -361,8 +383,8 @@ def ppd_sync_loop():
                 if ppd and ppd != last_ppd:
                     target = PPD_PROFILE_MAP.get(ppd)
                     if target:
-                        # PPD 负责 CPU EPP/睿频; 只切 EC 档位, 并把全局 boost 保持为 1
-                        apply_cpu_boost(True)
+                        # PPD 负责 CPU EPP/睿频; 对齐后只切 EC 档位
+                        _ppd_align_cpu(target)
                         if get_profile() != target:
                             r = set_profile(target, link=False)
                             log(f"PPD 同步: {ppd} -> {target}: {'OK' if r.get('ok') else 'FAIL'}")
