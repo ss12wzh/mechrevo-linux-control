@@ -44,6 +44,7 @@ Unix socket `/run/mrvd/mrvd.sock`，每个连接发送一个 JSON 请求、读�
 |---|---|---|
 | `status` | — | 整机状态，含 `features`（机型能力）、`platform`（平台参数）、`calibration` |
 | `profile` | `value`: office / balanced / boost | 切换性能档 |
+| `ppd_sync` | `enabled`: bool | 可选：跟随 KDE/PPD 的 ActiveProfile 单向同步 EC 档位 |
 | `fan` | `value`: auto / boost | 风扇模式 |
 | `fan_guard` | `enabled`, `on`, `off` | 高温自动强冷 |
 | `charge` | `value`: 20–100 | 充电上限 |

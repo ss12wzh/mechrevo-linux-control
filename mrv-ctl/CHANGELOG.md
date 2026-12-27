@@ -1,5 +1,9 @@
 # 变更记录
 
+## 未发布
+
+- 新增可选 KDE/PPD 档位同步：`mrvctl ppd-sync on|off` 或 GUI“PPD 同步”开关；`mrvd` 监听 `net.hadess.PowerProfiles.ActiveProfile`，按 `power-saver→office`、`balanced→balanced`、`performance→boost` 单向同步 EC 档位（CPU EPP/睿频仍交给 PPD，不改键盘灯）；默认关闭
+
 ## 3.4.3 — 2026-09-25 · 多机型适配
 
 - 新增机型适配层 `mrvmodel.py` + `data/models.json`：识别 DMI / BIOS / EC 平台代际 / CPU / GPU PCI ID，匹配已验证机型档案；按 DSDT 方法与 EC 可读性决定各功能是否开放，并给出原因

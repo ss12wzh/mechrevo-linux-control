@@ -208,6 +208,7 @@ PROFILE_ACTIONS = {
     "balanced": {"epp": "balance_performance", "cpu_boost": True, "kbd_brightness": 80, "kbd_rainbow": False},
     "boost": {"epp": "performance", "cpu_boost": True, "kbd_brightness": 150, "kbd_rainbow": True},
 }
+PPD_PROFILE_MAP = {"power-saver": "office", "balanced": "balanced", "performance": "boost"}
 CPU_BOOST_PATH = "/sys/devices/system/cpu/cpufreq/boost"
 
 
@@ -296,6 +297,101 @@ def profile_watch_loop():
         except Exception as e:
             log(f"WARN profile watch: {e}")
         time.sleep(3)
+
+
+# ================================================================ KDE/PPD 档位同步 (可选)
+_ppd_bus = None
+
+
+def ppd_active_profile():
+    """读取 power-profiles-daemon 的 ActiveProfile; 没有 PPD 或 python-gobject 时返回 None"""
+    global _ppd_bus
+    try:
+        if _ppd_bus is None:
+            import gi
+            gi.require_version("Gio", "2.0")
+            from gi.repository import Gio, GLib
+            _ppd_bus = (Gio, GLib, Gio.bus_get_sync(Gio.BusType.SYSTEM, None))
+        Gio, GLib, bus = _ppd_bus
+        res = bus.call_sync(
+            "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles",
+            "org.freedesktop.DBus.Properties", "Get",
+            GLib.Variant("(ss)", ("net.hadess.PowerProfiles", "ActiveProfile")),
+            GLib.VariantType.new("(v)"), Gio.DBusCallFlags.NONE, 1000, None)
+        return res.get_child_value(0).get_variant().get_string()
+    except Exception:
+        _ppd_bus = None
+        return None
+
+
+def _ppd_align_cpu(target: str):
+    """把 CPU 状态对齐到 PPD 当前档位, 之后 CPU 策略仍由 PPD 管.
+
+    PPD 的 amd_pstate 用 per-policy boost 控制睿频, 全局 boost 必须保持为 1,
+    否则 PPD 从 power-saver 切回 balanced 时会写 policy*/boost=1 失败。
+    office 对应 PPD power-saver: 全局 1 之后再把各 policy 写回 0。
+    """
+    act = PROFILE_ACTIONS.get(target) or {}
+    if act.get("epp"):
+        apply_epp(act["epp"])
+    apply_cpu_boost(True)
+    if target != "office":
+        return
+    try:
+        for name in os.listdir("/sys/devices/system/cpu/cpufreq"):
+            if not name.startswith("policy"):
+                continue
+            try:
+                with open(f"/sys/devices/system/cpu/cpufreq/{name}/boost", "w") as f:
+                    f.write("0")
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def set_ppd_sync(enabled) -> dict:
+    enabled = bool(enabled)
+    if enabled and not FEATURES_CACHE.get("profile", True):
+        return {"ok": False, "error": "本机不支持性能档位"}
+    state_update(ppd_sync=enabled)
+    ppd = ppd_active_profile() if enabled else None
+    target = PPD_PROFILE_MAP.get(ppd) if ppd else None
+    applied = target
+    if target:
+        _ppd_align_cpu(target)
+        r = set_profile(target, link=False)
+        if not r.get("ok"):
+            applied = None
+    log(f"PPD 同步: {'开' if enabled else '关'}"
+        + (f" (PPD={ppd or '不可用'}, EC={applied or '未应用'})" if enabled else ""))
+    return {"ok": True, "ppd_sync": enabled, "ppd_profile": ppd, "applied": applied}
+
+
+def ppd_sync_loop():
+    """仅单向跟随: PPD ActiveProfile -> mrv-ctl EC 档位 (不接管 CPU/灯效)"""
+    if not FEATURES_CACHE.get("profile", True):
+        return
+    last_ppd = None
+    while True:
+        try:
+            enabled = bool(load_state().get("ppd_sync", False))
+            if not enabled:
+                last_ppd = None
+            else:
+                ppd = ppd_active_profile()
+                if ppd and ppd != last_ppd:
+                    target = PPD_PROFILE_MAP.get(ppd)
+                    if target:
+                        # PPD 负责 CPU EPP/睿频; 对齐后只切 EC 档位
+                        _ppd_align_cpu(target)
+                        if get_profile() != target:
+                            r = set_profile(target, link=False)
+                            log(f"PPD 同步: {ppd} -> {target}: {'OK' if r.get('ok') else 'FAIL'}")
+                    last_ppd = ppd
+        except Exception as e:
+            log(f"WARN PPD 同步: {e}")
+        time.sleep(2)
 
 
 # ================================================================ 风扇
@@ -816,6 +912,7 @@ def status():
     profile = get_profile()
     st = {
         "profile": profile,
+        "ppd_sync": bool(load_state().get("ppd_sync", False)),
         "platform": platform_info(profile),
         "cpu_boost": read_text(CPU_BOOST_PATH) == "1" if os.path.exists(CPU_BOOST_PATH) else None,
         "gpu": gpu_info(),
@@ -867,6 +964,8 @@ def handle_cmd(cmd):
         return status()
     if op == "profile":
         return set_profile(cmd.get("value", ""))
+    if op == "ppd_sync":
+        return set_ppd_sync(cmd.get("enabled"))
     if op == "charge":
         return set_charge_limit(int(cmd.get("value", 0)))
     if op == "kbd":
@@ -1040,6 +1139,7 @@ def main():
     threading.Thread(target=restore_on_boot, daemon=True).start()
     threading.Thread(target=ac_poll_loop, daemon=True).start()
     threading.Thread(target=profile_watch_loop, daemon=True).start()
+    threading.Thread(target=ppd_sync_loop, daemon=True).start()
     serve()
 
 

@@ -774,7 +774,8 @@ class MrvApp:
         # 开关
         sec = Section("preferences-system-symbolic", "开关", last=True)
         self.switches = {}
-        rows = TOGGLE_ROWS + (("ac_led_off", "离电关灯", "拔掉电源时自动关闭键盘灯"),)
+        rows = TOGGLE_ROWS + (("ac_led_off", "离电关灯", "拔掉电源时自动关闭键盘灯"),
+                              ("ppd_sync", "PPD 同步", "KDE/PPD 切档时同步 EC 档位"))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         for key, title, desc in rows:
             row = add_class(Gtk.Box(spacing=10), "check-row")
@@ -1155,6 +1156,9 @@ class MrvApp:
         for key, sw in self.switches.items():
             if key == "ac_led_off":
                 sw.set_active(bool(st.get("ac_led_off")))
+            elif key == "ppd_sync":
+                sw.set_active(bool(st.get("ppd_sync")))
+                sw.set_sensitive(bool(f.get("profile", True)))
             else:
                 sw.set_sensitive(key in toggles)
                 sw.set_active(toggles.get(key, False))
@@ -1267,6 +1271,8 @@ class MrvApp:
             return
         if key == "ac_led_off":
             self._send({"op": "ac_led_off", "value": sw.get_active()})
+        elif key == "ppd_sync":
+            self._send({"op": "ppd_sync", "enabled": sw.get_active()})
         else:
             self._send({"op": "toggle", "name": key, "value": sw.get_active()})
 
